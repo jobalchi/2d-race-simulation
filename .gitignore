@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.env
+.venv/
+vehicle_simulation/controllers/solvers/
+training_data/samples/
+vehicle_simulation/prediction/*/checkpoints/
+vehicle_simulation/prediction/gp/samples/
