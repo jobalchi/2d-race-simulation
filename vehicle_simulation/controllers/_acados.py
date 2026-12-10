@@ -26,12 +26,8 @@ def configure_acados():
     os.environ['ACADOS_SOURCE_DIR'] = str(source)
 
     if sys.platform.startswith('linux'):
-        lib_dir = source / 'lib'
-        libraries = ['libblasfeo.so', 'libhpipm.so']
-        if (lib_dir / 'libdaqp.so').is_file():
-            libraries.append('libdaqp.so')
-        for library in (*libraries, 'libacados.so'):
-            ctypes.CDLL(str(lib_dir / library), mode=ctypes.RTLD_GLOBAL)
+        for library in ('libblasfeo.so', 'libhpipm.so', 'libacados.so'):
+            ctypes.CDLL(str(source / 'lib' / library), mode=ctypes.RTLD_GLOBAL)
 
 
 def make_ocp(name, horizon, dt, optlevel):
@@ -60,7 +56,6 @@ def make_ocp(name, horizon, dt, optlevel):
     opts.hpipm_mode = 'ROBUST'
     opts.qp_solver_ric_alg = 0
     opts.nlp_solver_max_iter = 400
-    opts.eval_residual_at_max_iter = True
     opts.tol = 1e-4
     opts.ext_fun_compile_flags = f'-O{optlevel}'
     return ocp

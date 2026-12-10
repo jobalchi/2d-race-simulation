@@ -9,9 +9,7 @@ from vehicle_simulation.common.obstacle_types import RectangleObstacle
 from vehicle_simulation.common.pytypes import VehicleActuation, VehiclePrediction, VehicleState
 from vehicle_simulation.dynamics.models.dynamics_models import CasadiDynamicBicycleFull
 
-from ._acados import (
-    ACADOS_MAXITER, acados_bounds, build_solver, load_solver, make_ocp, set_box_bounds, solver_info, warm_start_arrays,
-)
+from ._acados import acados_bounds, build_solver, load_solver, make_ocp, set_box_bounds, solver_info, warm_start_arrays
 from ._solver_cache import cached_solver
 from .abstract_controller import AbstractController
 from .controller_types import MPCCApproxFullModelParams
@@ -164,8 +162,6 @@ class MPCC(AbstractController):
                 self.solver = build_solver(ocp, self.control_params.solver_dir)
                 self.solver_json = ocp.code_gen_opts.json_file
             self.model = ocp.model
-            self._feasibility_tolerance = np.array([ocp.solver_options.nlp_solver_tol_eq,
-                                                    ocp.solver_options.nlp_solver_tol_ineq])
             self._integrate = ca.Function('mpcc_discrete', [self.model.x, self.model.u, self.model.p],
                                           [self.model.disc_dyn_expr])
             self.initialized = True
@@ -204,30 +200,6 @@ class MPCC(AbstractController):
         result = self._integrate(np.r_[state, previous], np.r_[action, slack], params)
         return np.asarray(result).ravel()
 
-    def _rebuild_warm_start(self, initial, stage_params):
-        """Roll out the unused plan from the measured state after a failed solve."""
-        # The applied fallback used u_pred[n_sol_count] on the previous step.
-        remaining = self.u_pred[self.n_sol_count + 1:]
-        if self.state_input_prediction.s is None or not len(remaining):
-            remaining = self.u_prev[None, :]
-
-        params = self.control_params
-        rate_lower = params.input_rate_lb * self.dt
-        rate_upper = params.input_rate_ub * self.dt
-        x_ws = np.empty_like(self.x_pred)
-        u_ws = np.empty_like(self.u_pred)
-        x_ws[0] = initial[:self.n]
-        previous = self.u_prev
-        for k, p in enumerate(stage_params):
-            desired = remaining[min(k, len(remaining) - 1)]
-            lower = np.maximum(params.input_lb, previous + rate_lower)
-            upper = np.minimum(params.input_ub, previous + rate_upper)
-            u_ws[k] = np.clip(desired, lower, upper)
-            if k + 1 < self.N:
-                x_ws[k + 1] = self._next_guess(x_ws[k], previous, u_ws[k], p)[:self.n]
-            previous = u_ws[k]
-        self.set_warm_start(x_ws, u_ws)
-
     def solve(self, state, s0, x_ref, xref_scale, obstacle, blocking):
         if not self.initialized:
             raise RuntimeError('Call initialize() before solving the MPCC problem.')
@@ -243,9 +215,7 @@ class MPCC(AbstractController):
         keys = self._track_keys(state.p.s)
         stage_params = [self._stage_parameters(keys, x_ref[k], xref_scale, obstacle[k], k, blocking)
                         for k in range(self.N)]
-        if self.n_sol_count:
-            self._rebuild_warm_start(initial, stage_params)
-        elif self.x_ws is None:
+        if self.x_ws is None:
             x_ws = np.empty_like(self.x_pred)
             x_ws[0] = initial[:self.n]
             for k in range(1, self.N):
@@ -265,28 +235,19 @@ class MPCC(AbstractController):
         self.solver.set(self.N, 'p', stage_params[-1])
 
         status = self.solver.solve()
-        accepted_last_iterate = False
-        if status == ACADOS_MAXITER:
-            # Recompute for cached solvers built without final residual evaluation.
-            residuals = self.solver.get_residuals(recompute=True)
-            accepted_last_iterate = np.all(np.isfinite(residuals)) and np.all(
-                residuals[1:3] <= self._feasibility_tolerance)
-        if status == 0 or accepted_last_iterate:
-            states = np.asarray([self.solver.get(k, 'x') for k in range(self.N + 1)])
-            inputs = np.asarray([self.solver.get(k, 'u') for k in range(self.N)])
-            if accepted_last_iterate and not (np.all(np.isfinite(states)) and np.all(np.isfinite(inputs))
-                                              and np.all(np.abs(states[0] - initial) <= self._feasibility_tolerance[0])):
-                return self._result(status)
-            self.x_pred[:] = states[:-1, :self.n]
-            self.u_pred[:] = inputs[:, :self.d]
-            self.set_warm_start(states[1:, :self.n],
+        if status == 0:
+            for k in range(self.N):
+                self.x_pred[k] = self.solver.get(k, 'x')[:self.n]
+                self.u_pred[k] = self.solver.get(k, 'u')[:self.d]
+            terminal = self.solver.get(self.N, 'x')[:self.n]
+            self.set_warm_start(np.vstack((self.x_pred[1:], terminal)),
                                 np.vstack((self.u_pred[1:], self.u_pred[-1])))
             self.dynamics.qu2prediction(self.state_input_prediction, self.x_pred, self.u_pred)
             self.state_input_prediction.t = state.t
-        return self._result(status, accepted_last_iterate=accepted_last_iterate)
+        return self._result(status)
 
-    def _result(self, status, message=None, *, accepted_last_iterate=False):
-        if status == 0 or accepted_last_iterate:
+    def _result(self, status, message=None):
+        if status == 0:
             self.n_sol_count = 0
         else:
             self.n_sol_count += 1
@@ -295,10 +256,6 @@ class MPCC(AbstractController):
         control = VehicleActuation()
         self.dynamics.u2input(control, command)
         info = solver_info(self.solver, status)
-        if accepted_last_iterate:
-            info['success'] = True
-            info['return_status'] = 'Accepted feasible last iterate after reaching the maximum iterations'
-            info['info']['accepted_last_iterate'] = True
         if message is not None:
             info['return_status'] = message
         return control, info, status
