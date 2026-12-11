@@ -39,6 +39,7 @@ class CasadiDynamicsModel(AbstractModel):
         self.dt = model_config.dt
         self.M = model_config.M # RK4 integration steps
         self.h = self.dt/self.M # RK4 integration time intervals
+        self._numeric_rk4 = None
 
     @abstractmethod
     def state2qu(self):
@@ -151,7 +152,10 @@ class CasadiDynamicsModel(AbstractModel):
 
         t = vehicle_state.t - self.t0
         tf = t + self.dt
-        q_n = np.array(self.f_d_rk4(q, u))[:,0]
+        if self._numeric_rk4 is None:
+            q_n = np.array(self.f_d_rk4(q, u))[:, 0]
+        else:
+            q_n = self._numeric_rk4(q, u)
         self.qu2state(vehicle_state, q_n, u)
         vehicle_state.t = tf + self.t0
         vehicle_state.a.a_long, vehicle_state.a.a_tran = self.faccel(q_n, u)
@@ -162,13 +166,25 @@ class CasadiDynamicsModel(AbstractModel):
             self.track.global_to_local_typed(vehicle_state)
         return
 
+    def enable_jax_rk4(self, platform='cpu'):
+        """Use JAX for numerical simulation steps on the selected platform."""
+        from ._jax_rk4 import compile_rk4
+
+        state, action = self.fc.sx_in()
+        next_state = self._rk4_substep(self.fc, state, action)
+        substep = ca.Function('numeric_rk4_substep', [state, action], [next_state])
+        self._numeric_rk4 = compile_rk4(substep, self.M, platform)
+
+    def _rk4_substep(self, derivative, state, *args):
+        a1 = derivative(state, *args)
+        a2 = derivative(state + (self.h / 2) * a1, *args)
+        a3 = derivative(state + (self.h / 2) * a2, *args)
+        a4 = derivative(state + self.h * a3, *args)
+        return state + self.h * (a1 + 2 * a2 + 2 * a3 + a4) / 6
+
     def _rk4(self, derivative, x, *parameters, compact=False):
         def substep(state, *args):
-            a1 = derivative(state, *args)
-            a2 = derivative(state + (self.h / 2) * a1, *args)
-            a3 = derivative(state + (self.h / 2) * a2, *args)
-            a4 = derivative(state + self.h * a3, *args)
-            return state + self.h * (a1 + 2 * a2 + 2 * a3 + a4) / 6
+            return self._rk4_substep(derivative, state, *args)
 
         if compact:
             # Preserve calls to one RK4 substep in the generated C graph so

@@ -18,6 +18,8 @@ dependencies = [
 
 [project.optional-dependencies]
 gp = ["torch>=2.5.1", "gpytorch>=1.11"]
+jax = ["jax>=0.4.30"]
+jax-gpu = ["jax[cuda12]>=0.4.30"]
 mlp = ["torch>=2.5.1"]
 qt = ["pyqtgraph>=0.12.2", "PyQt5"]
 visualization = ["matplotlib>=3.5"]

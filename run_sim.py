@@ -23,7 +23,7 @@ from vehicle_simulation.prediction import (
     RolloutPredictor,
 )
 from vehicle_simulation.prediction.paths import default_checkpoint_path
-from vehicle_simulation.simulation.dynamics_simulator import DynamicsSimulator
+from vehicle_simulation.simulation.dynamics_simulator import RK4_BACKENDS, DynamicsSimulator
 from vehicle_simulation.simulation.pid_warmup import pid_warmup
 from vehicle_simulation.simulation.race_result import CAR_NAMES, RaceResult
 from vehicle_simulation.visualization import replay_race
@@ -54,13 +54,13 @@ def snapshot(states):
 
 
 def run_race(track, laps=1, max_time=None, predictor='rollout', gp_options=None, training_recorder=None,
-             *, mlp_options=None):
+             *, mlp_options=None, rk4_backend='casadi'):
     if predictor == 'gp' and not gp_options:
         raise ValueError('Provide a trained model or checkpoint in gp_options for GP prediction.')
     if predictor == 'mlp' and not mlp_options:
         raise ValueError('Provide a trained checkpoint in mlp_options for MLP prediction.')
     configure_acados()
-    simulators = [DynamicsSimulator(0.0, config.copy(), track=track)
+    simulators = [DynamicsSimulator(0.0, config.copy(), track=track, rk4_backend=rk4_backend)
                   for config in (ego_dynamics_config, tar_dynamics_config)]
     controllers = []
     print('Preparing acados race controllers…', flush=True)
@@ -165,6 +165,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--laps', type=int, default=1, help='Number of laps (default: 1)')
     parser.add_argument('--max-time', type=float, help='Simulation time limit in seconds')
+    parser.add_argument('--rk4-backend', choices=RK4_BACKENDS, default='casadi',
+                        help='Use CasADi, JAX on CPU, or JAX on GPU for simulation and rollout (default is casadi)')
     parser.add_argument('--predictor', choices=tuple(PREDICTORS), default='rollout',
                         help='Ego prediction method for the target car (default: rollout). Target always uses rollout.')
     parser.add_argument('--gp-checkpoint', type=Path, default=default_checkpoint_path('gp'),
@@ -220,7 +222,8 @@ def main(argv=None):
 
         recorder = GPTrainingRecorder(track)
     result = run_race(track, laps=args.laps, max_time=args.max_time, predictor=args.predictor,
-                      gp_options=gp_options, training_recorder=recorder, mlp_options=mlp_options)
+                      gp_options=gp_options, training_recorder=recorder, mlp_options=mlp_options,
+                      rk4_backend=args.rk4_backend)
     print(result.summary())
     if any(result.solver_fallbacks):
         print('Solver fallback steps:', dict(zip(CAR_NAMES, result.solver_fallbacks)))

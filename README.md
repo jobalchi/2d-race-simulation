@@ -38,6 +38,7 @@ To be added.
 - **acados** with its Python interface for the MPC controllers.
 - **PyTorch** for GP and MLP prediction, with **GPyTorch** for GP prediction.
 - **CasADi, NumPy, and SciPy** for vehicle dynamics and numerical computing.
+- **JAX** is optional for numerical RK4 in vehicle simulation and opponent rollout.
 - **Matplotlib** for replay visualization.
 
 ## Run a race
@@ -50,6 +51,15 @@ python run_sim_block.py  # Blocking race
 ```
 
 Use `--predictor` to select Ego's prediction method. Dynamics rollout is the default. The replay shows both cars' trajectories and overlays opponent predictions and uncertainty ellipses when available.
+
+### RK4 backends
+
+The default RK4 backend is CasADi. Install a JAX extra from the project root to select a different backend.
+
+| Backend | Install | Run |
+| --- | --- | --- |
+| JAX on CPU | `python -m pip install '.[jax]'` | `python run_sim.py --rk4-backend jax` |
+| JAX on NVIDIA GPU (CUDA 12, Linux) | `python -m pip install '.[jax-gpu]'` | `python run_sim.py --rk4-backend jax-gpu` |
 
 ## Example snapshots
 
