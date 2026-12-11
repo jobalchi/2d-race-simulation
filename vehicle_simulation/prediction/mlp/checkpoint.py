@@ -20,6 +20,7 @@ def load_checkpoint(path, device='cpu'):
     record = torch.load(Path(path).expanduser(), map_location='cpu', weights_only=True)
     if not isinstance(record, dict) or record.get('model_type') != 'gaussian_mlp' or record.get('version') != 1:
         raise ValueError('Expected a Gaussian MLP checkpoint.')
-    model = GaussianMLP()
-    model.load_state_dict(record['state_dict'])
+    weights = record['state_dict']
+    model = GaussianMLP(input_size=weights['means_x'].shape[-1])
+    model.load_state_dict(weights)
     return model.to(device).eval()

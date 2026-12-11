@@ -1,10 +1,14 @@
 """Race-facing Gaussian-process trajectory prediction."""
 
+import math
+
 from ..base import BasePredictor
+from ..trajectory_samples import DEFAULT_LEGACY_COV_FACTOR
 
 
 class GPPredictor(BasePredictor):
-    def __init__(self, N, track, policy_name=None, use_GPU=False, M=50, model=None, cov_factor=1,
+    def __init__(self, N, track, policy_name=None, use_GPU=None, M=50, model=None,
+                 cov_factor=DEFAULT_LEGACY_COV_FACTOR,
                  *, interval=0.1, checkpoint=None, trusted_legacy=False):
         super().__init__(N=N, track=track, interval=interval)
         try:
@@ -14,7 +18,9 @@ class GPPredictor(BasePredictor):
                 raise
             raise ImportError("Install the GP dependencies with pip install '.[gp]'.") from error
         if M < 2:
-            raise ValueError('GP prediction requires at least two samples for sample standard deviation.')
+            raise ValueError('GP prediction requires at least two trajectories for sample standard deviation.')
+        if not math.isfinite(cov_factor) or cov_factor < 0:
+            raise ValueError('GP legacy position uncertainty multiplier must be finite and nonnegative.')
         self.gp = GPControllerTrained(checkpoint if checkpoint is not None else policy_name,
                                       use_GPU, model, trusted_legacy=trusted_legacy)
         self.M = M

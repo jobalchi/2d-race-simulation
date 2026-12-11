@@ -1,1 +1,1 @@
-"""Command-line entry points for GP training data and model fitting."""
+"""Command-line entry point for GP model training."""

@@ -14,10 +14,10 @@ def _project_root():
 
 def default_sample_path():
     root = _project_root() or Path.cwd()
-    return root / 'training_data' / 'samples' / 'opponent-data.npz'
+    return root / 'training_data' / 'samples' / 'opponent-ego-data.npz'
 
 
 def default_checkpoint_path(predictor):
     root = _project_root()
     directory = root / 'vehicle_simulation' / 'prediction' if root is not None else Path.cwd()
-    return directory / predictor / 'checkpoints' / 'opponent.pt'
+    return directory / predictor / 'checkpoints' / 'opponent-ego.pt'

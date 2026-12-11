@@ -55,10 +55,12 @@ class TrainingScenarioGenerator:
                             exit_straight_length=5, width=width, slack=0.8, phase_out=True, mirror=False)
 
     @staticmethod
-    def _vehicle(values):
+    def _vehicle(track, values):
         s, lateral, heading, speed = values
-        return VehicleState(t=0., p=ParametricPose(s=s, x_tran=lateral, e_psi=heading),
-                            v=BodyLinearVelocity(v_long=speed))
+        state = VehicleState(t=0., p=ParametricPose(s=s, x_tran=lateral, e_psi=heading),
+                             v=BodyLinearVelocity(v_long=speed))
+        track.update_curvature(state)
+        return state
 
     def generate(self):
         track_type = self.rng.choice(('curve', 'chicane'))
@@ -69,4 +71,4 @@ class TrainingScenarioGenerator:
             target = self.rng.uniform(self.target_min, self.target_max)
 
         track = self._curve() if track_type == 'curve' else self._chicane()
-        return ScenarioDefinition(str(track_type), track, self._vehicle(ego), self._vehicle(target))
+        return ScenarioDefinition(str(track_type), track, self._vehicle(track, ego), self._vehicle(track, target))

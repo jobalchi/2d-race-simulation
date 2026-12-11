@@ -4,14 +4,14 @@ import argparse
 from pathlib import Path
 from zipfile import BadZipFile
 
-from ..paths import default_checkpoint_path, default_sample_path
+from ...paths import default_checkpoint_path, default_sample_path
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dataset', type=Path, nargs='?', default=default_sample_path(),
                         help='Input .npz containing x and y arrays (default: %(default)s)')
-    parser.add_argument('output', type=Path, nargs='?', default=default_checkpoint_path(),
+    parser.add_argument('output', type=Path, nargs='?', default=default_checkpoint_path('gp'),
                         help='Output .pt checkpoint (default: %(default)s)')
     parser.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default='auto',
                         help='Training device (default: use CUDA when available)')
