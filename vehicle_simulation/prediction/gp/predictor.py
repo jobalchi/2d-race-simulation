@@ -4,7 +4,7 @@ from ..base import BasePredictor
 
 
 class GPPredictor(BasePredictor):
-    def __init__(self, N, track, policy_name=None, use_GPU=False, M=50, model=None, cov_factor=1,
+    def __init__(self, N, track, policy_name=None, use_GPU=None, M=50, model=None, cov_factor=1,
                  *, interval=0.1, checkpoint=None, trusted_legacy=False):
         super().__init__(N=N, track=track, interval=interval)
         try:

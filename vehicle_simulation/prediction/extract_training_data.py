@@ -3,8 +3,8 @@
 import argparse
 from pathlib import Path
 
-from vehicle_simulation.prediction.gp.dataset import load_training_rows, save_training_rows
-from vehicle_simulation.prediction.paths import default_sample_path
+from .dataset import load_training_rows, save_training_rows
+from .paths import default_sample_path
 
 
 def main(argv=None):
@@ -20,8 +20,8 @@ def main(argv=None):
         x, y = load_training_rows(args.log_dir, seed=args.seed)
         rows = save_training_rows(args.output, x, y)
     except ValueError as error:
-        parser.exit(1, f'GP training data: {error}\n')
-    print(f'Saved {rows} GP training rows to {args.output}')
+        parser.exit(1, f'Prediction training data: {error}\n')
+    print(f'Saved {rows} prediction training rows to {args.output}')
 
 
 if __name__ == '__main__':

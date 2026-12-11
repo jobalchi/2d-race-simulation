@@ -6,10 +6,10 @@ from vehicle_simulation.controllers import MPCC
 from vehicle_simulation.controllers._acados import ACADOS_MAXITER
 from vehicle_simulation.controllers.default_configs import mpcc_ego_params, mpcc_tv_params
 from vehicle_simulation.dynamics.default_configs import ego_dynamics_config, tar_dynamics_config
-from vehicle_simulation.prediction.gp.dataset import SimulationLog
 
 from .dynamics_simulator import DynamicsSimulator
 from .pid_warmup import pid_warmup
+from .training_log import SimulationLog
 
 
 TARGET_POLICY = 'aggressive_blocking'
@@ -54,7 +54,7 @@ class TrainingSimulator:
     def _advance(self, states, histories):
         for simulator, state in zip(self.simulators, states):
             simulator.step(state)
-        self.track.update_curvature(states[1])
+            self.track.update_curvature(state)
         for state, history in zip(states, histories):
             history.append(state.copy())
 

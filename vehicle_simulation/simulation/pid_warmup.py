@@ -17,8 +17,8 @@ def pid_warmup(track, states, simulators, controllers):
     followers = []
     for state in states:
         track.local_to_global_typed(state)
+        track.update_curvature(state)
         followers.append(PIDLaneFollower(state.v.v_long, state.p.x_tran, dt, steering, speed))
-    track.update_curvature(states[1])
     yield tuple(state.copy() for state in states)
 
     histories = [[] for _ in states]
@@ -28,7 +28,7 @@ def pid_warmup(track, states, simulators, controllers):
             follower.step(state)
         for simulator, state in zip(simulators, states):
             simulator.step(state)
-        track.update_curvature(states[1])
+            track.update_curvature(state)
         frame = tuple(state.copy() for state in states)
         for history, state in zip(histories, frame):
             history.append(state)

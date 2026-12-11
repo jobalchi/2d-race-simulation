@@ -6,28 +6,30 @@ import gpytorch
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
-from ..training_data import prepare_training_rows, training_rows as training_rows
-from .features import state_features, target_row, vehicle_row
+from ..features import INPUT_SIZE, state_features, vehicle_row, vehicle_track_row
+from ..training_data import prepare_training_rows
 from .inference import GPController
 from .models import ExactGPModel, IndependentMultitaskGPModelApproximate, MultitaskGPModelApproximate
 
 
-def _samples_to_rows(samples):
+def _samples_to_rows(samples, input_size):
     ego, target, delta = [], [], []
+    ego_row = vehicle_track_row if input_size == INPUT_SIZE else vehicle_row
     while (sample := samples.nextSample()) is not None:
-        ego.append(vehicle_row(sample.input[0]))
-        target.append(target_row(sample.input[1]))
+        ego.append(ego_row(sample.input[0]))
+        target.append(vehicle_track_row(sample.input[1]))
         delta.append(vehicle_row(sample.output))
     size = samples.getNumSamples()
-    x, y = torch.zeros(size, 11), torch.zeros(size, 5)
+    x, y = torch.zeros(size, input_size), torch.zeros(size, 5)
     if ego:
-        x[:len(ego)] = state_features(torch.tensor(ego, dtype=torch.float64), torch.tensor(target, dtype=torch.float64))
+        x[:len(ego)] = state_features(torch.tensor(ego, dtype=torch.float64),
+                                     torch.tensor(target, dtype=torch.float64), input_size=input_size)
         y[:len(ego)] = torch.tensor(delta)
     return x, y
 
 
 def _prepare(samples, input_size, output_size, holdout):
-    rows = samples if isinstance(samples, tuple) else _samples_to_rows(samples)
+    rows = samples if isinstance(samples, tuple) else _samples_to_rows(samples, input_size)
     return prepare_training_rows(rows, input_size, output_size, holdout)
 
 
@@ -40,7 +42,7 @@ def _evaluation_result(controller, posterior, targets):
 
 class GPControllerApproximate(GPController):
     def __init__(self, sample_generator, model_class=IndependentMultitaskGPModelApproximate,
-                 likelihood=None, input_size=11, output_size=5, inducing_points=200,
+                 likelihood=None, input_size=INPUT_SIZE, output_size=5, inducing_points=200,
                  enable_GPU=False, *, holdout=150):
         train, validation, stats = _prepare(sample_generator, input_size, output_size, holdout)
         if model_class is IndependentMultitaskGPModelApproximate:
@@ -105,7 +107,7 @@ class GPControllerApproximate(GPController):
 
 class GPControllerExact(GPController):
     def __init__(self, sample_generator, model_class=ExactGPModel, likelihood=None,
-                 input_size=11, output_size=5, enable_GPU=False, *, holdout=150):
+                 input_size=INPUT_SIZE, output_size=5, enable_GPU=False, *, holdout=150):
         train, validation, stats = _prepare(sample_generator, input_size, output_size, holdout)
         train_x, train_y = train
         if model_class is ExactGPModel:

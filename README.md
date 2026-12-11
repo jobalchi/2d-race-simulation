@@ -30,13 +30,22 @@ Both vehicle models use Pacejka tire forces to describe how each car responds to
 - **Nonlinear MPC prediction** estimates how the opponent would follow the track centerline.
 - **Gaussian process (GP)** samples likely changes in the opponent's state to estimate its trajectory and uncertainty.
 - **Multilayer perceptron (MLP)** uses a trained neural network to predict state changes and their uncertainty.
+- **Deep Kernel Learning (DKL)** maps 10 consecutive frames of the shared 16 features through a multiscale causal CNN, then uses a sparse GP to predict the five opponent state changes.
+- **Kernel-metric DKL (KM-DKL)** uses the same predictor architecture and adds the per-output Matérn kernel metric loss during training.
 
-To be added.
+Train the two history predictors from a directory containing the raw `curve/` and `chicane/` logs.
+
+```bash
+python -m vehicle_simulation.prediction.dkl.train path/to/logs
+python -m vehicle_simulation.prediction.kmdkl.train path/to/logs
+```
+
+Select `--predictor dkl` or `--predictor kmdkl` in either race script.
 
 ## Dependencies
 
 - **acados** with its Python interface for the MPC controllers.
-- **PyTorch** for GP and MLP prediction, with **GPyTorch** for GP prediction.
+- **PyTorch** for the learned predictors, with **GPyTorch** for GP, DKL, and KM-DKL.
 - **CasADi, NumPy, and SciPy** for vehicle dynamics and numerical computing.
 - **Matplotlib** for replay visualization.
 

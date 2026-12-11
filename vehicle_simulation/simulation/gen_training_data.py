@@ -1,4 +1,4 @@
-"""Generate raw GP training logs from randomized MPCC scenarios."""
+"""Generate raw driving logs from randomized MPCC scenarios."""
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -8,9 +8,10 @@ import os
 from pathlib import Path
 
 from vehicle_simulation.controllers._acados import configure_acados
-from vehicle_simulation.prediction.gp.dataset import save_simulation_log
-from vehicle_simulation.simulation.training_run import TARGET_POLICY, TrainingSimulator
-from vehicle_simulation.simulation.training_scenario import TrainingScenarioGenerator
+
+from .training_log import save_simulation_log
+from .training_run import TARGET_POLICY, TrainingSimulator
+from .training_scenario import TrainingScenarioGenerator
 
 
 DEFAULT_LOG_DIRECTORY = Path('training_data') / TARGET_POLICY

@@ -104,7 +104,7 @@ def restore_checkpoint(data):
 
 
 class GPControllerTrained(GPController):
-    def __init__(self, name=None, enable_GPU=False, model=None, *, trusted_legacy=False):
+    def __init__(self, name=None, enable_GPU=None, model=None, *, trusted_legacy=False):
         if model is None:
             if name is None:
                 raise ValueError('Provide a trained GP checkpoint or an in-memory model record.')

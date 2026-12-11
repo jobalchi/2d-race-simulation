@@ -25,6 +25,8 @@ visualization = ["matplotlib>=3.5"]
 [project.scripts]
 vehicle-gp-train = "vehicle_simulation.prediction.gp.cli.train:main"
 vehicle-mlp-train = "vehicle_simulation.prediction.mlp.cli.train:main"
+vehicle-dkl-train = "vehicle_simulation.prediction.dkl.train:main"
+vehicle-kmdkl-train = "vehicle_simulation.prediction.kmdkl.train:main"
 
 [tool.setuptools.packages.find]
 include = ["vehicle_simulation*"]

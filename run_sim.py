@@ -15,7 +15,9 @@ from vehicle_simulation.dynamics.default_configs import ego_dynamics_config, tar
 from vehicle_simulation.prediction import (
     ConstantAngularVelocityPredictor,
     ConstantVelocityPredictor,
+    DKLPredictor,
     GPPredictor,
+    KMDKLPredictor,
     MLPPredictor,
     MPCPredictor,
     NLMPCPredictor,
@@ -35,6 +37,8 @@ PREDICTORS = {
     'constant-angular-velocity': ConstantAngularVelocityPredictor,
     'gp': GPPredictor,
     'mlp': MLPPredictor,
+    'dkl': DKLPredictor,
+    'kmdkl': KMDKLPredictor,
     'nlmpc': NLMPCPredictor,
     'mpc': MPCPredictor,
     'none': NoPredictor,
@@ -54,7 +58,7 @@ def snapshot(states):
 
 
 def run_race(track, laps=1, max_time=None, predictor='rollout', gp_options=None, training_recorder=None,
-             *, mlp_options=None):
+             *, mlp_options=None, history_options=None):
     if predictor == 'gp' and not gp_options:
         raise ValueError('Provide a trained model or checkpoint in gp_options for GP prediction.')
     if predictor == 'mlp' and not mlp_options:
@@ -78,12 +82,14 @@ def run_race(track, laps=1, max_time=None, predictor='rollout', gp_options=None,
     finish_times = [None, None]
     fallbacks = [0, 0]
     times = [0.0]
-    poses = [snapshot(next(warmup))]
+    first_frame = next(warmup)
+    poses = [snapshot(first_frame)]
     prediction_frames = []
     dt = simulators[0].model.dt
     ego_controller, target_controller = controllers
     ego_uses_rollout = predictor == 'rollout'
-    ego_uses_learned_model = predictor in ('gp', 'mlp')
+    ego_uses_history = predictor in ('dkl', 'kmdkl')
+    ego_uses_learned_model = predictor in ('gp', 'mlp') or ego_uses_history
     if ego_uses_rollout:
         options = {'N': ego_controller.N, 'simulator': simulators[1]}
     else:
@@ -94,7 +100,12 @@ def run_race(track, laps=1, max_time=None, predictor='rollout', gp_options=None,
             options.update(gp_options)
         elif predictor == 'mlp':
             options.update(mlp_options)
+        elif ego_uses_history:
+            options['checkpoint'] = default_checkpoint_path(predictor)
+            options.update(history_options or {})
     ego_predictor = PREDICTORS[predictor](**options)
+    if ego_uses_history:
+        ego_predictor.observe(*first_frame)
     target_predictor = RolloutPredictor(simulators[0], N=target_controller.N)
     # Each rollout receives the input plan of the car it predicts.
     plan_receivers = (target_predictor, ego_predictor if ego_uses_rollout else None)
@@ -107,7 +118,10 @@ def run_race(track, laps=1, max_time=None, predictor='rollout', gp_options=None,
     print(f'Race started · {laps} lap(s), {track.track_length:.2f} m per lap', flush=True)
     for step in range(1, max_steps + 1):
         previous = [(state.p.s, state.t) for state in states]
-        if next(warmup, None) is not None:
+        warmup_frame = next(warmup, None)
+        if warmup_frame is not None:
+            if ego_uses_history:
+                ego_predictor.observe(*warmup_frame)
             prediction_frames.append((None, None))
         else:
             if ego_uses_rollout:
@@ -116,11 +130,8 @@ def run_race(track, laps=1, max_time=None, predictor='rollout', gp_options=None,
                 ego_plan = ego_controller.get_prediction()
                 target_plan = target_controller.get_prediction()
                 predicted_target = None
-                if not ego_uses_learned_model or ego_plan.s is not None:
-                    target_state = target.copy()
-                    if ego_uses_learned_model:
-                        track.update_curvature(target_state)
-                    predicted_target = ego_predictor.get_prediction(ego.copy(), target_state, ego_plan, target_plan)
+                if ego_uses_history or not ego_uses_learned_model or ego_plan.s is not None:
+                    predicted_target = ego_predictor.get_prediction(ego.copy(), target.copy(), ego_plan, target_plan)
             predicted_ego = target_predictor.get_prediction(None, ego, None)
             predictions = (predicted_target, predicted_ego)
             # Each controller predicts the other car. Record by predicted car before either controller updates its plan.
@@ -137,6 +148,7 @@ def run_race(track, laps=1, max_time=None, predictor='rollout', gp_options=None,
                     training_recorder.record_frame(*states, target_plan_available=info['success'])
             for sim, state in zip(simulators, states):
                 sim.step(state)
+                track.update_curvature(state)
 
         for i, (state, (prev_distance, prev_time)) in enumerate(zip(states, previous)):
             if finish_times[i] is None and prev_distance < finish_distance <= state.p.s:
@@ -170,13 +182,22 @@ def main(argv=None):
     parser.add_argument('--gp-checkpoint', type=Path, default=default_checkpoint_path('gp'),
                         help='Trained GP checkpoint for --predictor gp (default: %(default)s)')
     parser.add_argument('--gp-samples', type=int, default=50, help='Number of GP trajectory samples')
-    parser.add_argument('--gp-device', choices=('cpu', 'cuda'), default='cpu', help='PyTorch GP device')
+    parser.add_argument('--gp-device', choices=('auto', 'cpu', 'cuda'), default='auto',
+                        help='PyTorch GP device (default: CUDA when available)')
     parser.add_argument('--gp-cov-factor', type=float, default=math.sqrt(2), help='GP position uncertainty factor')
     parser.add_argument('--gp-trusted-legacy', action='store_true', help='Allow loading a trusted legacy .pkl GP')
     parser.add_argument('--mlp-checkpoint', type=Path, default=default_checkpoint_path('mlp'),
                         help='Trained MLP checkpoint for --predictor mlp (default: %(default)s)')
     parser.add_argument('--mlp-samples', type=int, default=50, help='Number of MLP trajectory samples')
-    parser.add_argument('--mlp-device', choices=('cpu', 'cuda'), default='cpu', help='PyTorch MLP prediction device')
+    parser.add_argument('--mlp-device', choices=('auto', 'cpu', 'cuda'), default='auto',
+                        help='PyTorch MLP prediction device (default: CUDA when available)')
+    for kind in ('dkl', 'kmdkl'):
+        parser.add_argument(f'--{kind}-checkpoint', type=Path, default=default_checkpoint_path(kind),
+                            help=f'Trained {kind.upper()} checkpoint (default: %(default)s)')
+        parser.add_argument(f'--{kind}-samples', type=int, default=25,
+                            help=f'Number of {kind.upper()} trajectory samples')
+        parser.add_argument(f'--{kind}-device', choices=('auto', 'cpu', 'cuda'), default='auto',
+                            help=f'PyTorch {kind.upper()} device (default: CUDA when available)')
     parser.add_argument('--gp-training-data', type=Path, metavar='PATH.npz',
                         help='Save GP training inputs and measured one-step state changes')
     parser.add_argument('--speed', type=float, default=2.0, help='Replay speed multiplier (default: 2)')
@@ -194,6 +215,7 @@ def main(argv=None):
         parser.error('--gp-training-data expects an .npz path')
     gp_options = None
     mlp_options = None
+    history_options = None
     if args.predictor == 'gp':
         args.gp_checkpoint = args.gp_checkpoint.expanduser()
         if not args.gp_checkpoint.is_file():
@@ -202,25 +224,41 @@ def main(argv=None):
             parser.error('--gp-samples must be at least 2')
         if args.gp_checkpoint.suffix == '.pkl' and not args.gp_trusted_legacy:
             parser.error('Trusted legacy .pkl checkpoints require --gp-trusted-legacy')
-        gp_options = dict(checkpoint=args.gp_checkpoint, use_GPU=args.gp_device == 'cuda',
-                          M=args.gp_samples, cov_factor=args.gp_cov_factor,
+        gp_options = dict(checkpoint=args.gp_checkpoint, M=args.gp_samples, cov_factor=args.gp_cov_factor,
                           trusted_legacy=args.gp_trusted_legacy)
+        if args.gp_device != 'auto':
+            gp_options['use_GPU'] = args.gp_device == 'cuda'
     elif args.predictor == 'mlp':
         checkpoint = args.mlp_checkpoint.expanduser()
         if not checkpoint.is_file():
             parser.error(f'MLP checkpoint not found: {checkpoint}. Train a model or use --mlp-checkpoint.')
         if args.mlp_samples < 2:
             parser.error('--mlp-samples must be at least 2')
-        mlp_options = dict(checkpoint=checkpoint, use_GPU=args.mlp_device == 'cuda', M=args.mlp_samples)
+        mlp_options = dict(checkpoint=checkpoint, M=args.mlp_samples)
+        if args.mlp_device != 'auto':
+            mlp_options['use_GPU'] = args.mlp_device == 'cuda'
+    elif args.predictor in ('dkl', 'kmdkl'):
+        kind = args.predictor
+        checkpoint = getattr(args, f'{kind}_checkpoint').expanduser()
+        samples = getattr(args, f'{kind}_samples')
+        device = getattr(args, f'{kind}_device')
+        if not checkpoint.is_file():
+            parser.error(f'{kind.upper()} checkpoint not found: {checkpoint}. Train a model or use --{kind}-checkpoint.')
+        if samples < 2:
+            parser.error(f'--{kind}-samples must be at least 2')
+        history_options = dict(checkpoint=checkpoint, M=samples)
+        if device != 'auto':
+            history_options['use_GPU'] = device == 'cuda'
 
     track = get_track('Monza_Track')
     recorder = None
     if args.gp_training_data is not None:
-        from vehicle_simulation.prediction.gp.dataset import GPTrainingRecorder
+        from vehicle_simulation.prediction.dataset import TrainingRecorder
 
-        recorder = GPTrainingRecorder(track)
+        recorder = TrainingRecorder(track)
     result = run_race(track, laps=args.laps, max_time=args.max_time, predictor=args.predictor,
-                      gp_options=gp_options, training_recorder=recorder, mlp_options=mlp_options)
+                      gp_options=gp_options, training_recorder=recorder, mlp_options=mlp_options,
+                      history_options=history_options)
     print(result.summary())
     if any(result.solver_fallbacks):
         print('Solver fallback steps:', dict(zip(CAR_NAMES, result.solver_fallbacks)))

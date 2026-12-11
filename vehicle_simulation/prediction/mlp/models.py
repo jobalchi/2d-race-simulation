@@ -4,19 +4,21 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..features import INPUT_SIZE
 
-INPUT_SIZE = 11
+
 OUTPUT_SIZE = 5
 MIN_VARIANCE = 1e-6
 
 
 class GaussianMLP(nn.Module):
-    def __init__(self, normalization=None):
+    def __init__(self, normalization=None, *, input_size=INPUT_SIZE):
         super().__init__()
-        self.network = nn.Sequential(nn.Linear(INPUT_SIZE, 64), nn.SiLU(),
+        self.input_size = input_size
+        self.network = nn.Sequential(nn.Linear(input_size, 64), nn.SiLU(),
                                      nn.Linear(64, 64), nn.SiLU(), nn.Linear(64, 2 * OUTPUT_SIZE))
         if normalization is None:
-            normalization = dict(means_x=torch.zeros(1, INPUT_SIZE), stds_x=torch.ones(1, INPUT_SIZE),
+            normalization = dict(means_x=torch.zeros(1, input_size), stds_x=torch.ones(1, input_size),
                                  means_y=torch.zeros(1, OUTPUT_SIZE), stds_y=torch.ones(1, OUTPUT_SIZE))
         for name, value in normalization.items():
             self.register_buffer(name, value)

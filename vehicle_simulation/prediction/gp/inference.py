@@ -8,7 +8,7 @@ import torch
 
 from vehicle_simulation.common.pytypes import VehiclePrediction
 
-from .features import TrackCurvature, ego_trajectory, state_features, target_row, vehicle_row
+from ..features import INPUT_SIZE, TrackCurvature, ego_trajectory, state_features, target_row, vehicle_row, vehicle_track_row
 
 
 def _as_array(series):
@@ -29,11 +29,13 @@ def _prediction(trajectory, spread=None, t=None, *, packed=True):
 class GPController:
     """GP state changes on the model device, with float64 trajectory accumulation."""
 
-    def __init__(self, model, likelihood, input_size=11, output_size=5, *,
+    def __init__(self, model, likelihood, input_size=INPUT_SIZE, output_size=5, *,
                  means_x=None, stds_x=None, means_y=None, stds_y=None, enable_GPU=False):
-        self.device = torch.device('cuda' if enable_GPU else 'cpu')
-        if enable_GPU and not torch.cuda.is_available():
+        if enable_GPU is None:
+            enable_GPU = torch.cuda.is_available()
+        elif enable_GPU and not torch.cuda.is_available():
             raise RuntimeError('CUDA was requested for GP prediction, but PyTorch cannot access it.')
+        self.device = torch.device('cuda' if enable_GPU else 'cpu')
         self.enable_GPU = enable_GPU
         self.input_size, self.output_size = input_size, output_size
         self.model = model.to(self.device)
@@ -60,16 +62,24 @@ class GPController:
     def outputToReal(self, output):
         return output * self.stds_y + self.means_y
 
+    def _features(self, ego, target):
+        return state_features(ego, target, input_size=self.input_size)
+
+    def _ego_trajectory(self, state, plan, curvature):
+        return ego_trajectory(self._state_tensor(vehicle_row(state)), plan, self.device,
+                              curvature=curvature if self.input_size == INPUT_SIZE else None,
+                              lookahead_step=state.lookahead.dl)
+
     def state_to_tensor(self, ego_state, tv_state):
-        return self.state_to_tensor_vec(vehicle_row(ego_state), target_row(tv_state))
+        return self.state_to_tensor_vec(vehicle_track_row(ego_state), target_row(tv_state))
 
     def state_to_tensor_vec(self, ego_state, tv_state):
-        return state_features(self._state_tensor(ego_state), self._state_tensor(tv_state)).to(self.dtype)
+        return self._features(self._state_tensor(ego_state), self._state_tensor(tv_state)).to(self.dtype)
 
     def _states_to_features(self, ego_states, target_states):
-        ego = self._state_tensor([vehicle_row(state) for state in ego_states])
+        ego = self._state_tensor([vehicle_track_row(state) for state in ego_states])
         target = self._state_tensor([target_row(state) for state in target_states])
-        return state_features(ego, target)
+        return self._features(ego, target)
 
     def convert_to_tensor(self, sample):
         ego, target = sample.input
@@ -143,7 +153,7 @@ class GPController:
 
     def sample_gp_par_multi_vec(self, ego_states, target_states, n_hyp):
         target = self._state_tensor(target_states).reshape(-1, n_hyp, 8)
-        features = state_features(self._state_tensor(ego_states), target).reshape(-1, self.input_size)
+        features = self._features(self._state_tensor(ego_states), target).reshape(-1, self.input_size)
         sample, _ = self._sample_features(features, 'observation-joint')
         return sample, None
 
@@ -155,24 +165,23 @@ class GPController:
     def _sample_rollout(self, ego_state, target_state, plans, track, samples, *, joint=False, curvature=None):
         if samples < 1 or not plans:
             raise ValueError('Provide at least one sample and one ego plan.')
-        initial_ego = self._state_tensor(vehicle_row(ego_state))
-        ego = torch.stack([ego_trajectory(initial_ego, plan, self.device) for plan in plans], dim=1)
+        if curvature is None:
+            curvature = TrackCurvature.from_track(track, self.device)
+        ego = torch.stack([self._ego_trajectory(ego_state, plan, curvature) for plan in plans], dim=1)
         horizon, hypotheses = ego.shape[:2]
         target = self._state_tensor(target_row(target_state)).expand(samples, hypotheses, 8).clone()
         trajectories = target.new_empty((samples, hypotheses, horizon, 5))
         trajectories[:, :, 0] = target[..., :5]
         offsets = torch.arange(3, dtype=target.dtype, device=self.device) * target_state.lookahead.dl
-        if curvature is None:
-            curvature = TrackCurvature.from_track(track, self.device)
         mode = 'observation-joint' if joint else 'latent-marginals'
         for k in range(horizon - 1):
             if k == 0 and not joint and hypotheses == 1:
                 # Every sample starts at the same state. Share the first marginal
                 # GP evaluation while retaining all independent draws.
-                features = state_features(ego[k], target[0])
+                features = self._features(ego[k], target[0])
                 delta, _ = self._sample_features(features, mode, repeats=samples)
             else:
-                features = state_features(ego[k], target).reshape(-1, self.input_size)
+                features = self._features(ego[k], target).reshape(-1, self.input_size)
                 delta, _ = self._sample_features(features, mode)
             target[..., :5].add_(delta.reshape(samples, hypotheses, 5))
             target[..., 5:] = curvature.lookahead(target[..., 0], offsets)
@@ -221,16 +230,16 @@ class GPController:
         return [_prediction(mean, spread, ego_state.t) for mean, spread in zip(means.cpu(), spreads.cpu())]
 
     def _mean_rollout(self, ego_state, target_state, ego_prediction, track, *, analytic=False):
-        ego = ego_trajectory(self._state_tensor(vehicle_row(ego_state)), ego_prediction, self.device)
-        state = self._state_tensor(target_row(target_state))
         curve = TrackCurvature.from_track(track, self.device)
+        ego = self._ego_trajectory(ego_state, ego_prediction, curve)
+        state = self._state_tensor(target_row(target_state))
         offsets = torch.arange(3, device=self.device, dtype=state.dtype) * target_state.lookahead.dl
         trajectory = state.new_empty((len(ego), 5))
         spread = state.new_zeros((len(ego), 2))
         trajectory[0] = state[:5]
         input_var = state.new_zeros(5)
         for i in range(len(ego) - 1):
-            features = state_features(ego[i], state).unsqueeze(0)
+            features = self._features(ego[i], state).unsqueeze(0)
             if analytic:
                 mean, var = self.get_predicted_dist(features, input_var)
                 mean = self.outputToReal(mean).flatten()
@@ -290,9 +299,9 @@ class GPController:
     @torch.no_grad()
     def UKF_traj_gp_par(self, ego_state, target_state, ego_prediction, track):
         """Reproduce the reference's experimental sigma-point recurrence."""
-        initial_ego = self._state_tensor(vehicle_row(ego_state))
+        curve = TrackCurvature.from_track(track, self.device)
         initial_target = self._state_tensor(target_row(target_state))
-        ego = ego_trajectory(initial_ego, ego_prediction, self.device)
+        ego = self._ego_trajectory(ego_state, ego_prediction, curve)
         if len(ego) < 2:
             raise ValueError('The UKF path requires at least two ego states.')
         dims, alpha, beta = 5, 1.2, 1.2
@@ -308,7 +317,7 @@ class GPController:
             columns = math.sqrt(denom) * torch.linalg.cholesky(covariance).T
             return torch.cat((center[None], center + columns, center - columns))
 
-        mean_delta, posterior = self._observation_moments(state_features(initial_ego, initial_target)[None])
+        mean_delta, posterior = self._observation_moments(self._features(ego[0], initial_target)[None])
         covariance = torch.diag(posterior.covariance_matrix.diagonal() * self.stds_y[0].square()).to(torch.float64)
         mean = initial_target[:5] + mean_delta[0]
         states = points(mean, covariance)
@@ -320,14 +329,13 @@ class GPController:
         trajectory[1, 2] = target_state.e.psi + mean_delta[0, 2]
 
         offsets = torch.arange(3, device=self.device, dtype=states.dtype) * target_state.lookahead.dl
-        curve = TrackCurvature.from_track(track, self.device)
         for i in range(len(ego) - 1):
             target = torch.cat((states, curve.lookahead(states[:, 0], offsets)), dim=-1)
             target[0, 5:] = initial_target[5:]
             # In the reference only the positive points advance their ego input.
-            lookahead = ego[0].expand(count, 4).clone()
+            lookahead = ego[0].expand(count, -1).clone()
             lookahead[1:dims + 1] = ego[max(i, 1)]
-            delta, _ = self._observation_moments(state_features(lookahead, target))
+            delta, _ = self._observation_moments(self._features(lookahead, target))
             advanced = states + delta
             mean = mean_weights @ advanced
             centered = advanced - mean
