@@ -60,6 +60,9 @@ class DKLPredictor(BasePredictor):
             raise ValueError(f'{self.model_type.upper()} expects {self.N} ego trajectory points.')
         return self._rollout(ego_state, target_state, ego_prediction)
 
+    def _posterior(self, history):
+        return self.model(history)
+
     def _rollout(self, ego_state, target_state, ego_prediction):
         import gpytorch
         import torch
@@ -79,7 +82,7 @@ class DKLPredictor(BasePredictor):
             history = torch.stack(tuple(self.history), dim=-1).unsqueeze(0)
 
             for k in range(self.N - 1):
-                posterior = self.model(history)
+                posterior = self._posterior(history)
                 noise = torch.randn_like(posterior.mean.expand(self.M, -1))
                 changes = (posterior.mean + posterior.stddev * noise) * self.model.stds_y + self.model.means_y
                 target[:, :OUTPUT_SIZE].add_(changes)
